@@ -29,9 +29,309 @@ window.__ModuleLoader__.load({
     // 它在共享模块表里，直接 require 即可，不需要写进 dsh.client.external。
     const { Modal } = require('@deepseek-ai/dsh-client-ui-primitives')
 
+    /** 本地化命名空间：ctx.locale.register 与插槽的 locale 声明共用。 */
+    const NS = 'sandbox-tune'
+
+    /** 字典：zh 为源语言，en 为基线，ru 为俄语。 */
+    const DICT = {
+      "zh": {
+        "section.label": "沙箱调优",
+        "section.subtitle": "让开发工具在沙箱内正常工作的同时，减少重复的提权审批弹窗。",
+        "section.cache": "缓存：redirect 把纯缓存重定向到临时目录（任何平台可用）；in-place 保持路径不变，把真实缓存目录授权为可写（需 Seatbelt / bwrap，与普通终端共用缓存）。",
+        "section.dirs": "可写目录：把 ~/.config 等用户级目录加入白名单，解决「工具必须写工作区外配置」的弹窗。",
+        "section.approve": "命令授权：按规则自动批准沙箱升权。默认关闭，开启前请先看清风险提示。",
+        "section.scopeBadge": "全局",
+        "section.scopeNote": "本页修改的是全局配置，对所有会话生效。想只改当前会话，请用会话标题右侧的「沙箱调优」按钮，或输入 {cmd}。",
+        "card.noSettings": "当前 Host 未提供 settings 服务，无法读写配置。",
+        "card.nsMissing": "Host 未暴露命名空间 {ns}。请确认插件已启用，且配置字段标了 volatile。",
+        "card.saved": "已保存并生效。",
+        "card.loading": "读取中…",
+        "card.saving": "保存中…",
+        "card.save": "保存",
+        "card.reload": "重新读取",
+        "exec.title": "执行器（sandbox-tune-bash）",
+        "exec.desc": "决定缓存写到哪里。mode 为 in-place 时不再注入任何缓存变量，改由下方 provider 授权。",
+        "exec.enabled": "启用",
+        "exec.enabledHint": "关闭后完全退化为原生执行器，缓存行为不受本插件影响。",
+        "exec.mode": "模式",
+        "exec.modeInPlaceHint": "当前：in-place —— 缓存路径保持原样，由 provider 授权。后端不支持时自动回退为 redirect。",
+        "exec.modeRedirectHint": "当前：redirect —— 纯缓存写到临时目录，重启后首次编译会冷启动。",
+        "exec.modeRedirect": "redirect（重定向）",
+        "exec.modeInPlace": "in-place（原地授权）",
+        "exec.cacheRoot": "缓存根目录（仅 redirect 模式）",
+        "exec.cacheRootPlaceholder": "留空则使用 $TMPDIR/dsh",
+        "exec.cacheRootHint": "留空 → $TMPDIR/dsh。填工作区内路径（如 .dsh/cache）可让缓存重启不丢。",
+        "exec.presets": "启用的工具预设",
+        "exec.presetsHint": "go 的 GOCACHE、npm 的 NPM_CONFIG_CACHE 等纯缓存会被重定向；依赖仓库永不重定向。",
+        "exec.approve": "命令授权（自动批准升权）",
+        "exec.approveOffHint": "当前：off —— 每次升权都弹窗确认。",
+        "exec.approveExactHint": "当前：exact —— 命令必须与规则逐字符相同才放行。最安全，但命中率低。",
+        "exec.approveSafeHint": "当前：safe-args —— 命令以规则开头且不含 shell 组合构造时放行。",
+        "exec.approveOff": "off（关闭）",
+        "exec.approveExact": "exact（精确匹配）",
+        "exec.approveSafe": "safe-args（安全参数）",
+        "exec.cmdPlaceholder": "输入后回车添加，如 go build",
+        "exec.cmdHintExact": "每条规则是一条完整命令，逐字符比较。",
+        "exec.cmdHintSafe": "每条规则是一个命令词（如 go build）。用 && || ; | 连接的多条命令，每段都必须在规则里才放行；重定向 > < 与命令替换 ` $() 一律不放行。",
+        "exec.warn": "自动放行的是 danger-full-access 升权：放行后整条命令不受文件沙箱限制。请只把确实安全、且你不会拼接其他操作的命令加进来。每次自动放行都会写日志。",
+        "prov.title": "沙箱 provider（sandbox-tune-provider）",
+        "prov.desc": "把真实缓存目录追加进沙箱可写白名单。仅在 mode 为 in-place 时起作用。",
+        "prov.enabled": "启用",
+        "prov.enabledHint": "关闭后不修改沙箱边界。",
+        "prov.autoDetect": "自动探测路径",
+        "prov.autoDetectHint": "跑 go env / npm config get cache 等只读命令，拿到真实缓存位置。建议开启。",
+        "prov.presets": "探测哪些工具",
+        "prov.presetsHint": "go 会探测 GOCACHE 与 GOMODCACHE；cargo 探测 CARGO_HOME。",
+        "prov.userDirs": "用户级目录（默认全不授权）",
+        "prov.userDirsHint": "沙箱只允许写「工作区 + /tmp + 临时目录」，所以开发工具写 ~/.config 等会被拒、触发弹窗。勾选后把这些目录加入可写白名单 —— 命令仍在沙箱内，不会整条提权到完全访问。",
+        "prov.riskPrefix": "风险：",
+        "prov.rootsPlaceholder": "绝对路径，如 /tmp",
+        "prov.warn": "注意：授权是整目录可写。授权模块缓存意味着沙箱内进程可以修改它，请自行权衡。",
+        "dirs.userConfig.benefit": "各类 CLI 的配置目录（opencode、gh 等），最常见的弹窗来源。",
+        "dirs.userConfig.risk": "沙箱内进程可读写你的所有 CLI 配置。",
+        "dirs.userCache.benefit": "通用缓存目录，npm / pip / bun 等都会用到。",
+        "dirs.userCache.risk": "风险较低：缓存丢了只是变慢，但内容可被篡改。",
+        "dirs.userData.benefit": "应用数据目录，含部分工具的状态与会话数据。",
+        "dirs.userData.risk": "沙箱内进程可修改应用数据，包括数据库。",
+        "dirs.userState.benefit": "应用运行状态与日志目录。",
+        "dirs.userState.risk": "风险较低：主要是日志与状态。",
+        "list.empty": "暂无条目",
+        "list.add": "添加",
+        "list.remove": "移除 {item}",
+        "list.placeholder": "输入后回车添加",
+        "field.mode": "模式",
+        "field.enabled": "启用",
+        "field.cacheRoot": "缓存根目录",
+        "field.presets": "工具预设",
+        "field.userDirs": "用户级目录",
+        "field.sandboxRoots": "额外授权目录",
+        "field.env": "额外环境变量",
+        "field.autoDetect": "自动探测路径",
+        "field.cacheRootPlaceholder": "留空 → $TMPDIR/dsh",
+        "field.sandboxRootsPlaceholder": "绝对路径，如 /tmp",
+        "sess.notReady": "当前会话尚未就绪",
+        "sess.noCommand": "Host 未提供 /sandbox-tune 命令",
+        "sess.submitted": "已提交",
+        "sess.buttonTitle": "本会话的沙箱调优设置",
+        "sess.button": "沙箱调优",
+        "sess.modalTitle": "沙箱调优 · 本会话",
+        "sess.close": "关闭",
+        "sess.description": "只影响当前会话。列表字段（预设 / 目录 / 环境变量）会叠加到全局之上，不会替换；标量字段（模式 / 缓存目录）会替换全局值。清除后回到全局。界面显示的是本浏览器最近一次设置的值，重启 DSH 后覆盖会失效 —— 以「查看当前」打印的结果为准。",
+        "sess.viewCurrent": "查看当前",
+        "sess.clearOverrides": "清除覆盖",
+        "sess.override": "本会话",
+        "sess.inherited": "继承",
+        "sess.on": "开",
+        "sess.off": "关",
+        "sess.expand": "展开 {count} 项",
+        "sess.collapse": "收起",
+        "sess.globalOnlyBadge": "仅全局",
+        "sess.globalOnlyNote": "命令授权（autoApproveMode / 规则）不支持按会话设置：它放宽的是完全访问权限，必须显式开启。"
+      },
+      "en": {
+        "section.label": "Sandbox Tune",
+        "section.subtitle": "Keep dev tools working inside the sandbox while cutting repeated escalation prompts.",
+        "section.cache": "Cache: redirect sends pure caches to a temp directory (works on any platform); in-place keeps paths unchanged and grants the real cache directories write access (needs Seatbelt / bwrap, shares caches with your terminal).",
+        "section.dirs": "Writable dirs: allowlist user-level directories such as ~/.config — fixes the “tool must write config outside the workspace” prompts.",
+        "section.approve": "Command approval: auto-approve sandbox escalation by rule. Off by default — read the risk note before enabling.",
+        "section.scopeBadge": "Global",
+        "section.scopeNote": "This page edits the global configuration and applies to all sessions. To change only the current session, use the “Sandbox Tune” button next to the session title, or type {cmd}.",
+        "card.noSettings": "This host does not provide the settings service; cannot read or write configuration.",
+        "card.nsMissing": "The host does not expose namespace {ns}. Make sure the plugin is enabled and its config fields are marked volatile.",
+        "card.saved": "Saved and applied.",
+        "card.loading": "Loading…",
+        "card.saving": "Saving…",
+        "card.save": "Save",
+        "card.reload": "Reload",
+        "exec.title": "Executor (sandbox-tune-bash)",
+        "exec.desc": "Decides where caches are written. With mode in-place no cache variables are injected; the provider below grants access instead.",
+        "exec.enabled": "Enabled",
+        "exec.enabledHint": "When off, this falls back entirely to the native executor; cache behaviour is unaffected.",
+        "exec.mode": "Mode",
+        "exec.modeInPlaceHint": "Current: in-place — cache paths stay as they are; the provider grants access. Falls back to redirect automatically when the backend does not support it.",
+        "exec.modeRedirectHint": "Current: redirect — pure caches go to a temp directory; the first build after a restart starts cold.",
+        "exec.modeRedirect": "redirect (relocate)",
+        "exec.modeInPlace": "in-place (grant in place)",
+        "exec.cacheRoot": "Cache root (redirect mode only)",
+        "exec.cacheRootPlaceholder": "Empty = $TMPDIR/dsh",
+        "exec.cacheRootHint": "Empty → $TMPDIR/dsh. A path inside the workspace (e.g. .dsh/cache) survives restarts.",
+        "exec.presets": "Enabled tool presets",
+        "exec.presetsHint": "Pure caches such as go GOCACHE and npm NPM_CONFIG_CACHE are redirected; dependency stores are never redirected.",
+        "exec.approve": "Command approval (auto-approve escalation)",
+        "exec.approveOffHint": "Current: off — every escalation asks for confirmation.",
+        "exec.approveExactHint": "Current: exact — the command must match a rule character-for-character. Safest, but rarely matches.",
+        "exec.approveSafeHint": "Current: safe-args — a command that starts with a rule and contains no shell composition is allowed.",
+        "exec.approveOff": "off (disabled)",
+        "exec.approveExact": "exact (exact match)",
+        "exec.approveSafe": "safe-args (safe arguments)",
+        "exec.cmdPlaceholder": "Type and press Enter to add, e.g. go build",
+        "exec.cmdHintExact": "Each rule is a full command, compared character-for-character.",
+        "exec.cmdHintSafe": "Each rule is a command word (e.g. go build). For commands joined with && || ; |, every segment must match a rule; redirections > < and command substitution ` $() are never allowed.",
+        "exec.warn": "Auto-approval grants danger-full-access escalation: the whole command then runs outside the file sandbox. Only add commands that are genuinely safe and that you will not chain with other operations. Every auto-approval is logged.",
+        "prov.title": "Sandbox provider (sandbox-tune-provider)",
+        "prov.desc": "Appends real cache directories to the sandbox writable allowlist. Only effective when mode is in-place.",
+        "prov.enabled": "Enabled",
+        "prov.enabledHint": "When off, the sandbox boundary is not modified.",
+        "prov.autoDetect": "Auto-detect paths",
+        "prov.autoDetectHint": "Runs read-only commands such as go env / npm config get cache to find real cache locations. Recommended.",
+        "prov.presets": "Tools to detect",
+        "prov.presetsHint": "go detects GOCACHE and GOMODCACHE; cargo detects CARGO_HOME.",
+        "prov.userDirs": "User-level directories (none allowed by default)",
+        "prov.userDirsHint": "The sandbox only allows writing to “workspace + /tmp + temp”, so dev tools writing ~/.config are refused and trigger prompts. Tick a directory to add it to the writable allowlist — commands still run inside the sandbox, not escalated to full access.",
+        "prov.riskPrefix": "Risk: ",
+        "prov.rootsPlaceholder": "Absolute path, e.g. /tmp",
+        "prov.warn": "Note: granting a directory makes it writable as a whole. Granting a module cache means sandboxed processes can modify it — weigh that yourself.",
+        "dirs.userConfig.benefit": "Config directory for many CLIs (opencode, gh, …) — the most common source of prompts.",
+        "dirs.userConfig.risk": "Sandboxed processes can read and write all your CLI configs.",
+        "dirs.userCache.benefit": "Shared cache directory used by npm / pip / bun and others.",
+        "dirs.userCache.risk": "Low risk: losing the cache only slows things down, but its contents can be tampered with.",
+        "dirs.userData.benefit": "Application data directory, including state and session data of some tools.",
+        "dirs.userData.risk": "Sandboxed processes can modify application data, including databases.",
+        "dirs.userState.benefit": "Application runtime state and log directory.",
+        "dirs.userState.risk": "Low risk: mostly logs and state.",
+        "list.empty": "No entries yet",
+        "list.add": "Add",
+        "list.remove": "Remove {item}",
+        "list.placeholder": "Type and press Enter to add",
+        "field.mode": "Mode",
+        "field.enabled": "Enabled",
+        "field.cacheRoot": "Cache root",
+        "field.presets": "Tool presets",
+        "field.userDirs": "User directories",
+        "field.sandboxRoots": "Extra writable dirs",
+        "field.env": "Extra env vars",
+        "field.autoDetect": "Auto-detect paths",
+        "field.cacheRootPlaceholder": "Empty → $TMPDIR/dsh",
+        "field.sandboxRootsPlaceholder": "Absolute path, e.g. /tmp",
+        "sess.notReady": "This session is not ready yet",
+        "sess.noCommand": "The host does not provide the /sandbox-tune command",
+        "sess.submitted": "Submitted",
+        "sess.buttonTitle": "Sandbox Tune settings for this session",
+        "sess.button": "Sandbox Tune",
+        "sess.modalTitle": "Sandbox Tune · this session",
+        "sess.close": "Close",
+        "sess.description": "Affects this session only. List fields (presets / dirs / env vars) are merged on top of the global values, not replaced; scalar fields (mode / cache root) replace the global value. Clearing returns to the global values. The UI shows the values last set in this browser; overrides are lost after a DSH restart — trust the output of “View current”.",
+        "sess.viewCurrent": "View current",
+        "sess.clearOverrides": "Clear overrides",
+        "sess.override": "This session",
+        "sess.inherited": "Inherited",
+        "sess.on": "On",
+        "sess.off": "Off",
+        "sess.expand": "Show {count} items",
+        "sess.collapse": "Collapse",
+        "sess.globalOnlyBadge": "Global only",
+        "sess.globalOnlyNote": "Command approval (autoApproveMode / rules) cannot be set per session: it widens access to full access and must be enabled explicitly."
+      },
+      "ru": {
+        "section.label": "Настройка песочницы",
+        "section.subtitle": "Пусть инструменты разработки работают внутри песочницы, а повторных запросов на повышение прав будет меньше.",
+        "section.cache": "Кэш: redirect переносит чистые кэши во временный каталог (работает на любой платформе); in-place оставляет пути как есть и выдаёт реальным каталогам кэша право записи (нужны Seatbelt / bwrap, кэш общий с терминалом).",
+        "section.dirs": "Записываемые каталоги: добавьте в белый список пользовательские каталоги вроде ~/.config — это убирает запросы «инструменту нужно писать конфиг вне рабочей папки».",
+        "section.approve": "Автоодобрение команд: автоматически одобрять повышение прав песочницы по правилам. По умолчанию выключено — перед включением прочитайте предупреждение о рисках.",
+        "section.scopeBadge": "Глобально",
+        "section.scopeNote": "Эта страница меняет глобальную конфигурацию, действующую для всех сеансов. Чтобы изменить только текущий сеанс, нажмите кнопку «Настройка песочницы» справа от заголовка сеанса или введите {cmd}.",
+        "card.noSettings": "Хост не предоставляет сервис settings — чтение и запись конфигурации недоступны.",
+        "card.nsMissing": "Хост не предоставляет пространство имён {ns}. Убедитесь, что плагин включён, а поля конфигурации помечены volatile.",
+        "card.saved": "Сохранено и применено.",
+        "card.loading": "Загрузка…",
+        "card.saving": "Сохранение…",
+        "card.save": "Сохранить",
+        "card.reload": "Перечитать",
+        "exec.title": "Исполнитель (sandbox-tune-bash)",
+        "exec.desc": "Определяет, куда пишется кэш. В режиме in-place переменные кэша не внедряются — доступ выдаёт provider ниже.",
+        "exec.enabled": "Включено",
+        "exec.enabledHint": "Если выключено, полностью используется штатный исполнитель; на поведение кэша плагин не влияет.",
+        "exec.mode": "Режим",
+        "exec.modeInPlaceHint": "Сейчас: in-place — пути кэша не меняются, доступ выдаёт provider. Если бэкенд не поддерживает, автоматически откат на redirect.",
+        "exec.modeRedirectHint": "Сейчас: redirect — чистые кэши пишутся во временный каталог; первая сборка после перезапуска — холодная.",
+        "exec.modeRedirect": "redirect (перенос)",
+        "exec.modeInPlace": "in-place (на месте)",
+        "exec.cacheRoot": "Корень кэша (только для redirect)",
+        "exec.cacheRootPlaceholder": "Пусто = $TMPDIR/dsh",
+        "exec.cacheRootHint": "Пусто → $TMPDIR/dsh. Путь внутри рабочей папки (напр. .dsh/cache) переживёт перезапуск.",
+        "exec.presets": "Включённые пресеты инструментов",
+        "exec.presetsHint": "Чистые кэши (GOCACHE у go, NPM_CONFIG_CACHE у npm и т.п.) переносятся; хранилища зависимостей — никогда.",
+        "exec.approve": "Автоодобрение команд (повышение прав)",
+        "exec.approveOffHint": "Сейчас: off — каждое повышение прав спрашивает подтверждение.",
+        "exec.approveExactHint": "Сейчас: exact — команда должна посимвольно совпасть с правилом. Безопаснее всего, но срабатывает редко.",
+        "exec.approveSafeHint": "Сейчас: safe-args — разрешается команда, начинающаяся с правила и без shell-композиции.",
+        "exec.approveOff": "off (выкл.)",
+        "exec.approveExact": "exact (точное совпадение)",
+        "exec.approveSafe": "safe-args (безопасные аргументы)",
+        "exec.cmdPlaceholder": "Введите и нажмите Enter, напр. go build",
+        "exec.cmdHintExact": "Каждое правило — полная команда, сравнение посимвольное.",
+        "exec.cmdHintSafe": "Каждое правило — слово команды (напр. go build). Для команд, соединённых && || ; |, каждый сегмент должен попадать в правило; перенаправления > < и подстановка команд ` $() не разрешаются.",
+        "exec.warn": "Автоодобрение выдаёт повышение до danger-full-access: после этого вся команда выполняется вне файловой песочницы. Добавляйте только заведомо безопасные команды, которые вы не будете склеивать с другими операциями. Каждое автоодобрение пишется в лог.",
+        "prov.title": "Провайдер песочницы (sandbox-tune-provider)",
+        "prov.desc": "Добавляет реальные каталоги кэша в белый список на запись. Действует только в режиме in-place.",
+        "prov.enabled": "Включено",
+        "prov.enabledHint": "Если выключено, границы песочницы не меняются.",
+        "prov.autoDetect": "Автоопределение путей",
+        "prov.autoDetectHint": "Запускает команды только на чтение (go env / npm config get cache), чтобы узнать реальные пути кэша. Рекомендуется.",
+        "prov.presets": "Какие инструменты определять",
+        "prov.presetsHint": "go определяет GOCACHE и GOMODCACHE; cargo — CARGO_HOME.",
+        "prov.userDirs": "Пользовательские каталоги (по умолчанию не разрешены)",
+        "prov.userDirsHint": "Песочница разрешает запись только в «рабочая папка + /tmp + временный каталог», поэтому инструменты, пишущие в ~/.config, получают отказ и запрос. Отметьте каталог, чтобы добавить его в белый список на запись — команда по-прежнему выполняется в песочнице, без полного доступа.",
+        "prov.riskPrefix": "Риск: ",
+        "prov.rootsPlaceholder": "Абсолютный путь, напр. /tmp",
+        "prov.warn": "Внимание: разрешение даётся на весь каталог. Разрешив кэш модулей, вы позволяете процессам в песочнице его изменять — решайте сами.",
+        "dirs.userConfig.benefit": "Каталог конфигурации многих CLI (opencode, gh и др.) — самый частый источник запросов.",
+        "dirs.userConfig.risk": "Процессы в песочнице смогут читать и менять всю конфигурацию ваших CLI.",
+        "dirs.userCache.benefit": "Общий каталог кэша, используется npm / pip / bun и другими.",
+        "dirs.userCache.risk": "Риск невысокий: потеря кэша лишь замедляет работу, но его содержимое можно подменить.",
+        "dirs.userData.benefit": "Каталог данных приложений, включая состояние и данные сеансов некоторых инструментов.",
+        "dirs.userData.risk": "Процессы в песочнице смогут изменять данные приложений, включая базы данных.",
+        "dirs.userState.benefit": "Каталог состояния и журналов приложений.",
+        "dirs.userState.risk": "Риск невысокий: в основном журналы и состояние.",
+        "list.empty": "Пока пусто",
+        "list.add": "Добавить",
+        "list.remove": "Удалить {item}",
+        "list.placeholder": "Введите и нажмите Enter, чтобы добавить",
+        "field.mode": "Режим",
+        "field.enabled": "Включено",
+        "field.cacheRoot": "Корень кэша",
+        "field.presets": "Пресеты инструментов",
+        "field.userDirs": "Пользовательские каталоги",
+        "field.sandboxRoots": "Доп. записываемые каталоги",
+        "field.env": "Доп. переменные окружения",
+        "field.autoDetect": "Автоопределение путей",
+        "field.cacheRootPlaceholder": "Пусто → $TMPDIR/dsh",
+        "field.sandboxRootsPlaceholder": "Абсолютный путь, напр. /tmp",
+        "sess.notReady": "Сеанс ещё не готов",
+        "sess.noCommand": "Хост не предоставляет команду /sandbox-tune",
+        "sess.submitted": "Отправлено",
+        "sess.buttonTitle": "Настройка песочницы для этого сеанса",
+        "sess.button": "Настройка песочницы",
+        "sess.modalTitle": "Настройка песочницы · этот сеанс",
+        "sess.close": "Закрыть",
+        "sess.description": "Действует только на этот сеанс. Списковые поля (пресеты / каталоги / переменные) накладываются поверх глобальных, а не заменяют их; скалярные поля (режим / корень кэша) заменяют глобальное значение. Очистка возвращает глобальные значения. Интерфейс показывает значения, последними заданные в этом браузере; после перезапуска DSH переопределения сбрасываются — ориентируйтесь на вывод «Показать текущие».",
+        "sess.viewCurrent": "Показать текущие",
+        "sess.clearOverrides": "Сбросить переопределения",
+        "sess.override": "Этот сеанс",
+        "sess.inherited": "Унаследовано",
+        "sess.on": "Вкл",
+        "sess.off": "Выкл",
+        "sess.expand": "Показать {count}",
+        "sess.collapse": "Свернуть",
+        "sess.globalOnlyBadge": "Только глобально",
+        "sess.globalOnlyNote": "Автоодобрение команд (autoApproveMode / правила) нельзя задать для сеанса: оно расширяет доступ до полного и должно включаться явно."
+      }
+    }
+
+    /** 把带 {cmd} 占位符的句子拆成文本 + <code> 片段。 */
+    function withCode(text, cmd) {
+      const parts = String(text).split('{cmd}')
+      const out = []
+      parts.forEach((part, i) => {
+        if (i > 0) out.push(h('code', { className: 'dsc-code' }, cmd))
+        out.push(part)
+      })
+      return out
+    }
+
     // slots：设置页 section 必须挂在 slot 上。
     // remote + remote.settings：读写 settings 文档（官方配置页同样声明这两个）。
-    const inject = ['slots', 'remote', 'remote.settings', 'sessions']
+    const inject = ['slots', 'remote', 'remote.settings', 'sessions', 'locale']
 
     /** 两个 profile 行的 id —— 它们同时是 settings 命名空间名。 */
     const BASH_NS = 'sandbox-tune-bash'
@@ -50,26 +350,26 @@ window.__ModuleLoader__.load({
       {
         id: 'user-config',
         label: '~/.config',
-        benefit: '各类 CLI 的配置目录（opencode、gh 等），最常见的弹窗来源。',
-        risk: '沙箱内进程可读写你的所有 CLI 配置。',
+        benefit: 'dirs.userConfig.benefit',
+        risk: 'dirs.userConfig.risk',
       },
       {
         id: 'user-cache',
         label: '~/.cache',
-        benefit: '通用缓存目录，npm / pip / bun 等都会用到。',
-        risk: '风险较低：缓存丢了只是变慢，但内容可被篡改。',
+        benefit: 'dirs.userCache.benefit',
+        risk: 'dirs.userCache.risk',
       },
       {
         id: 'user-data',
         label: '~/.local/share',
-        benefit: '应用数据目录，含部分工具的状态与会话数据。',
-        risk: '沙箱内进程可修改应用数据，包括数据库。',
+        benefit: 'dirs.userData.benefit',
+        risk: 'dirs.userData.risk',
       },
       {
         id: 'user-state',
         label: '~/.local/state',
-        benefit: '应用运行状态与日志目录。',
-        risk: '风险较低：主要是日志与状态。',
+        benefit: 'dirs.userState.benefit',
+        risk: 'dirs.userState.risk',
       },
     ]
 
@@ -241,7 +541,7 @@ window.__ModuleLoader__.load({
      * 读取走 `settings.describe`，写入走 `settings.update`；
      * 每次写入带上 revision 做乐观并发，避免覆盖别处的改动。
      */
-    function NamespaceCard({ ctx, ns, title, desc, children }) {
+    function NamespaceCard({ ctx, ns, title, desc, children, t }) {
       const [view, setView] = useState(null)
       const [draft, setDraft] = useState(null)
       const [status, setStatus] = useState(null)
@@ -252,7 +552,7 @@ window.__ModuleLoader__.load({
           // 浏览器侧的远端接口挂在 ctx.remote 属性上（不是 ctx.get('remote')）。
           const settings = ctx.remote?.settings
           if (!settings) {
-            setStatus({ kind: 'error', text: '当前 Host 未提供 settings 服务，无法读写配置。' })
+            setStatus({ kind: 'error', text: t('card.noSettings') })
             return
           }
           const described = await settings.describe()
@@ -264,7 +564,7 @@ window.__ModuleLoader__.load({
           if (!row) {
             setStatus({
               kind: 'error',
-              text: `Host 未暴露命名空间 ${ns}。请确认插件已启用，且配置字段标了 volatile。`,
+              text: t('card.nsMissing', { ns }),
             })
             return
           }
@@ -292,7 +592,7 @@ window.__ModuleLoader__.load({
           }
           setView(result.value)
           setDraft(result.value?.value ?? draft)
-          setStatus({ kind: 'ok', text: '已保存并生效。' })
+          setStatus({ kind: 'ok', text: t('card.saved') })
         } catch (error) {
           setStatus({ kind: 'error', text: String(error?.message ?? error) })
         } finally {
@@ -307,7 +607,7 @@ window.__ModuleLoader__.load({
           'section',
           { className: 'dsc-card' },
           h('div', { className: 'dsc-card-title' }, title),
-          h('div', { className: 'dsc-hint' }, status?.text ?? '读取中…'),
+          h('div', { className: 'dsc-hint' }, status?.text ?? t('card.loading')),
         )
       }
 
@@ -328,12 +628,12 @@ window.__ModuleLoader__.load({
               disabled: busy || !dirty,
               onClick: save,
             },
-            busy ? '保存中…' : '保存',
+            busy ? t('card.saving') : t('card.save'),
           ),
           h(
             'button',
             { type: 'button', className: 'dsc-btn', disabled: busy, onClick: load },
-            '重新读取',
+            t('card.reload'),
           ),
           status
             ? h('span', { className: 'dsc-status', 'data-kind': status.kind }, status.text)
@@ -343,92 +643,86 @@ window.__ModuleLoader__.load({
     }
 
     /** 设置页主体。 */
-    function Section({ ctx }) {
+    function Section({ ctx, t }) {
       return h(
         'div',
         { className: 'dsc-wrap' },
         h(
           'div',
           null,
-          h('div', { className: 'dsc-head-title' }, '沙箱调优'),
+          h('div', { className: 'dsc-head-title' }, t('section.label')),
           h(
             'div',
             { className: 'dsc-head-sub' },
-            '让开发工具在沙箱内正常工作的同时，减少重复的提权审批弹窗。',
+            t('section.subtitle'),
             h('br'),
-            '缓存：redirect 把纯缓存重定向到临时目录（任何平台可用）；in-place 保持路径不变，把真实缓存目录授权为可写（需 Seatbelt / bwrap，与普通终端共用缓存）。',
+            t('section.cache'),
             h('br'),
-            '可写目录：把 ~/.config 等用户级目录加入白名单，解决「工具必须写工作区外配置」的弹窗。',
+            t('section.dirs'),
             h('br'),
-            '命令授权：按规则自动批准沙箱升权。默认关闭，开启前请先看清风险提示。',
+            t('section.approve'),
           ),
           // 明确告诉用户「这里改的是全局」，否则会一直在设置页找会话级选项。
           h(
             'div',
             { className: 'dsc-scope-note' },
-            h('span', { className: 'dsc-scope-badge' }, '全局'),
-            h(
-              'span',
-              null,
-              '本页修改的是全局配置，对所有会话生效。想只改当前会话，' +
-                '请用会话标题右侧的「沙箱调优」按钮，或输入 ',
-              h('code', { className: 'dsc-code' }, '/sandbox-tune'),
-              '。',
-            ),
+            h('span', { className: 'dsc-scope-badge' }, t('section.scopeBadge')),
+            h('span', null, ...withCode(t('section.scopeNote'), '/sandbox-tune')),
           ),
         ),
 
         h(NamespaceCard, {
           ctx,
           ns: BASH_NS,
-          title: '执行器（sandbox-tune-bash）',
-          desc: '决定缓存写到哪里。mode 为 in-place 时不再注入任何缓存变量，改由下方 provider 授权。',
+          t,
+          title: t('exec.title'),
+          desc: t('exec.desc'),
           children: ({ draft, setDraft, busy }) =>
             h(
               'div',
               { style: { display: 'flex', flexDirection: 'column', gap: 12 } },
               h(Toggle, {
-                label: '启用',
-                hint: '关闭后完全退化为原生执行器，缓存行为不受本插件影响。',
+                label: t('exec.enabled'),
+                hint: t('exec.enabledHint'),
                 checked: plain(draft.enabled, true),
                 disabled: busy,
                 onChange: value => setDraft({ ...draft, enabled: value }),
               }),
               h(Segmented, {
-                label: '模式',
+                label: t('exec.mode'),
                 hint:
                   plain(draft.mode, 'redirect') === 'in-place'
-                    ? '当前：in-place —— 缓存路径保持原样，由 provider 授权。后端不支持时自动回退为 redirect。'
-                    : '当前：redirect —— 纯缓存写到临时目录，重启后首次编译会冷启动。',
+                    ? t('exec.modeInPlaceHint')
+                    : t('exec.modeRedirectHint'),
                 value: plain(draft.mode, 'redirect'),
                 disabled: busy,
                 options: [
-                  { value: 'redirect', label: 'redirect（重定向）' },
-                  { value: 'in-place', label: 'in-place（原地授权）' },
+                  { value: 'redirect', label: t('exec.modeRedirect') },
+                  { value: 'in-place', label: t('exec.modeInPlace') },
                 ],
                 onChange: value => setDraft({ ...draft, mode: value }),
               }),
               h(
                 'div',
                 { className: 'dsc-row' },
-                h('div', { className: 'dsc-label' }, '缓存根目录（仅 redirect 模式）'),
+                h('div', { className: 'dsc-label' }, t('exec.cacheRoot')),
                 h('input', {
                   className: 'dsc-input',
                   type: 'text',
                   value: plain(draft.cacheRoot, ''),
                   disabled: busy || plain(draft.mode, 'redirect') === 'in-place',
-                  placeholder: '留空则使用 $TMPDIR/dsh',
+                  placeholder: t('exec.cacheRootPlaceholder'),
                   onChange: event => setDraft({ ...draft, cacheRoot: event.target.value }),
                 }),
                 h(
                   'div',
                   { className: 'dsc-hint' },
-                  '留空 → $TMPDIR/dsh。填工作区内路径（如 .dsh/cache）可让缓存重启不丢。',
+                  t('exec.cacheRootHint'),
                 ),
               ),
               h(Chips, {
-                label: '启用的工具预设',
-                hint: 'go 的 GOCACHE、npm 的 NPM_CONFIG_CACHE 等纯缓存会被重定向；依赖仓库永不重定向。',
+                label: t('exec.presets'),
+                hint: t('exec.presetsHint'),
                 values: plain(draft.presets, ['go']),
                 disabled: busy,
                 onChange: value => setDraft({ ...draft, presets: value }),
@@ -440,19 +734,19 @@ window.__ModuleLoader__.load({
                 { style: { height: 1, background: 'var(--dsw-alias-border-l1, #33343a)', margin: '2px 0' } },
               ),
               h(Segmented, {
-                label: '命令授权（自动批准升权）',
+                label: t('exec.approve'),
                 hint:
                   plain(draft.autoApproveMode, 'off') === 'off'
-                    ? '当前：off —— 每次升权都弹窗确认。'
+                    ? t('exec.approveOffHint')
                     : plain(draft.autoApproveMode, 'off') === 'exact'
-                      ? '当前：exact —— 命令必须与规则逐字符相同才放行。最安全，但命中率低。'
-                      : '当前：safe-args —— 命令以规则开头且不含 shell 组合构造时放行。',
+                      ? t('exec.approveExactHint')
+                      : t('exec.approveSafeHint'),
                 value: plain(draft.autoApproveMode, 'off'),
                 disabled: busy,
                 options: [
-                  { value: 'off', label: 'off（关闭）' },
-                  { value: 'exact', label: 'exact（精确匹配）' },
-                  { value: 'safe-args', label: 'safe-args（安全参数）' },
+                  { value: 'off', label: t('exec.approveOff') },
+                  { value: 'exact', label: t('exec.approveExact') },
+                  { value: 'safe-args', label: t('exec.approveSafe') },
                 ],
                 onChange: value => setDraft({ ...draft, autoApproveMode: value }),
               }),
@@ -460,19 +754,19 @@ window.__ModuleLoader__.load({
                 field: { key: 'autoApproveCommands' },
                 items: plain(draft.autoApproveCommands, []),
                 busy: busy || plain(draft.autoApproveMode, 'off') === 'off',
-                placeholder: '输入后回车添加，如 go build',
+                placeholder: t('exec.cmdPlaceholder'),
+                t,
                 // 全局页是「先编辑后保存」，所以只写草稿，不立即提交。
                 onCommit: value => setDraft({ ...draft, autoApproveCommands: value }),
                 hint:
                   plain(draft.autoApproveMode, 'off') === 'exact'
-                    ? '每条规则是一条完整命令，逐字符比较。'
-                    : '每条规则是一个命令词（如 go build）。用 && || ; | 连接的多条命令，每段都必须在规则里才放行；重定向 > < 与命令替换 ` $() 一律不放行。',
+                    ? t('exec.cmdHintExact')
+                    : t('exec.cmdHintSafe'),
               }),
               h(
                 'div',
                 { className: 'dsc-warn' },
-                '自动放行的是 danger-full-access 升权：放行后整条命令不受文件沙箱限制。' +
-                  '请只把确实安全、且你不会拼接其他操作的命令加进来。每次自动放行都会写日志。',
+                t('exec.warn'),
               ),
             ),
         }),
@@ -480,29 +774,30 @@ window.__ModuleLoader__.load({
         h(NamespaceCard, {
           ctx,
           ns: PROVIDER_NS,
-          title: '沙箱 provider（sandbox-tune-provider）',
-          desc: '把真实缓存目录追加进沙箱可写白名单。仅在 mode 为 in-place 时起作用。',
+          t,
+          title: t('prov.title'),
+          desc: t('prov.desc'),
           children: ({ draft, setDraft, busy }) =>
             h(
               'div',
               { style: { display: 'flex', flexDirection: 'column', gap: 12 } },
               h(Toggle, {
-                label: '启用',
-                hint: '关闭后不修改沙箱边界。',
+                label: t('prov.enabled'),
+                hint: t('prov.enabledHint'),
                 checked: plain(draft.enabled, true),
                 disabled: busy,
                 onChange: value => setDraft({ ...draft, enabled: value }),
               }),
               h(Toggle, {
-                label: '自动探测路径',
-                hint: '跑 go env / npm config get cache 等只读命令，拿到真实缓存位置。建议开启。',
+                label: t('prov.autoDetect'),
+                hint: t('prov.autoDetectHint'),
                 checked: plain(draft.autoDetect, true),
                 disabled: busy,
                 onChange: value => setDraft({ ...draft, autoDetect: value }),
               }),
               h(Chips, {
-                label: '探测哪些工具',
-                hint: 'go 会探测 GOCACHE 与 GOMODCACHE；cargo 探测 CARGO_HOME。',
+                label: t('prov.presets'),
+                hint: t('prov.presetsHint'),
                 values: plain(draft.presets, ['go']),
                 disabled: busy,
                 onChange: value => setDraft({ ...draft, presets: value }),
@@ -511,12 +806,11 @@ window.__ModuleLoader__.load({
               h(
                 'div',
                 { className: 'dsc-row' },
-                h('div', { className: 'dsc-label' }, '用户级目录（默认全不授权）'),
+                h('div', { className: 'dsc-label' }, t('prov.userDirs')),
                 h(
                   'div',
                   { className: 'dsc-hint' },
-                  '沙箱只允许写「工作区 + /tmp + 临时目录」，所以开发工具写 ~/.config 等会被拒、触发弹窗。' +
-                    '勾选后把这些目录加入可写白名单 —— 命令仍在沙箱内，不会整条提权到完全访问。',
+                  t('prov.userDirsHint'),
                 ),
                 h(
                   'div',
@@ -553,8 +847,8 @@ window.__ModuleLoader__.load({
                         'span',
                         { style: { display: 'flex', flexDirection: 'column', gap: 2 } },
                         h('span', { className: 'dsc-label' }, item.label),
-                        h('span', { className: 'dsc-hint' }, item.benefit),
-                        h('span', { className: 'dsc-warn' }, '风险：' + item.risk),
+                        h('span', { className: 'dsc-hint' }, t(item.benefit)),
+                        h('span', { className: 'dsc-warn' }, t('prov.riskPrefix') + t(item.risk)),
                       ),
                     )
                   }),
@@ -564,13 +858,14 @@ window.__ModuleLoader__.load({
                 field: { key: 'sandboxRoots' },
                 items: plain(draft.sandboxRoots, []),
                 busy,
-                placeholder: '绝对路径，如 /tmp',
+                placeholder: t('prov.rootsPlaceholder'),
+                t,
                 onCommit: value => setDraft({ ...draft, sandboxRoots: value }),
               }),
               h(
                 'div',
                 { className: 'dsc-warn' },
-                '注意：授权是整目录可写。授权模块缓存意味着沙箱内进程可以修改它，请自行权衡。',
+                t('prov.warn'),
               ),
             ),
         }),
@@ -590,7 +885,7 @@ window.__ModuleLoader__.load({
      * @param {object} props - 组件属性。
      * @returns {object} React 元素。
      */
-    function ListEditor({ field, items, busy, onCommit, placeholder, hint }) {
+    function ListEditor({ field, items, busy, onCommit, placeholder, hint, t }) {
       const list = Array.isArray(items) ? items : []
       const [text, setText] = useState('')
 
@@ -629,8 +924,8 @@ window.__ModuleLoader__.load({
                       type: 'button',
                       className: 'dsc-list-del',
                       disabled: busy,
-                      title: `移除 ${item}`,
-                      'aria-label': `移除 ${item}`,
+                      title: t('list.remove', { item }),
+                      'aria-label': t('list.remove', { item }),
                       onClick: () => remove(index),
                     },
                     '×',
@@ -638,7 +933,7 @@ window.__ModuleLoader__.load({
                 ),
               ),
             )
-          : h('div', { className: 'dsc-list-empty' }, '暂无条目'),
+          : h('div', { className: 'dsc-list-empty' }, t('list.empty')),
         h(
           'div',
           { className: 'dsc-list-add' },
@@ -646,7 +941,7 @@ window.__ModuleLoader__.load({
             className: 'dsc-input',
             type: 'text',
             disabled: busy,
-            placeholder: placeholder ?? '输入后回车添加',
+            placeholder: placeholder ?? t('list.placeholder'),
             value: text,
             onChange: event => setText(event.target.value),
             onKeyDown: event => {
@@ -659,7 +954,7 @@ window.__ModuleLoader__.load({
           h(
             'button',
             { type: 'button', className: 'dsc-list-addbtn', disabled: busy || text.trim().length === 0, onClick: add },
-            '添加',
+            t('list.add'),
           ),
         ),
         hint ? h('div', { className: 'dsc-hint' }, hint) : null,
@@ -668,14 +963,14 @@ window.__ModuleLoader__.load({
 
     /** 会话级可设置字段（与 Host 侧 OVERRIDABLE 保持一致，命令授权两项除外）。 */
     const SESSION_FIELDS = [
-      { key: 'mode', label: '模式', kind: 'enum', options: ['redirect', 'in-place'] },
-      { key: 'enabled', label: '启用', kind: 'bool' },
-      { key: 'cacheRoot', label: '缓存根目录', kind: 'text', placeholder: '留空 → $TMPDIR/dsh' },
-      { key: 'presets', label: '工具预设', kind: 'list', placeholder: 'go / npm / bun / pip / cargo' },
-      { key: 'userDirs', label: '用户级目录', kind: 'list', placeholder: 'user-config / user-cache / user-data / user-state' },
-      { key: 'sandboxRoots', label: '额外授权目录', kind: 'list', placeholder: '绝对路径，如 /tmp' },
-      { key: 'env', label: '额外环境变量', kind: 'list', placeholder: 'KEY=VALUE' },
-      { key: 'autoDetect', label: '自动探测路径', kind: 'bool' },
+      { key: 'mode', labelKey: 'field.mode', kind: 'enum', options: ['redirect', 'in-place'] },
+      { key: 'enabled', labelKey: 'field.enabled', kind: 'bool' },
+      { key: 'cacheRoot', labelKey: 'field.cacheRoot', kind: 'text', placeholderKey: 'field.cacheRootPlaceholder' },
+      { key: 'presets', labelKey: 'field.presets', kind: 'list', placeholder: 'go / npm / bun / pip / cargo' },
+      { key: 'userDirs', labelKey: 'field.userDirs', kind: 'list', placeholder: 'user-config / user-cache / user-data / user-state' },
+      { key: 'sandboxRoots', labelKey: 'field.sandboxRoots', kind: 'list', placeholderKey: 'field.sandboxRootsPlaceholder' },
+      { key: 'env', labelKey: 'field.env', kind: 'list', placeholder: 'KEY=VALUE' },
+      { key: 'autoDetect', labelKey: 'field.autoDetect', kind: 'bool' },
     ]
 
     /**
@@ -694,7 +989,7 @@ window.__ModuleLoader__.load({
      * @param {object} props - slot props。
      * @returns {object} React 元素。
      */
-    function SessionPanel({ ctx, sessionId }) {
+    function SessionPanel({ ctx, sessionId, t }) {
       const [open, setOpen] = useState(false)
       const [status, setStatus] = useState(null)
       const [busy, setBusy] = useState(false)
@@ -844,7 +1139,7 @@ window.__ModuleLoader__.load({
           // 浏览器侧要求先在 inject 里声明 'sessions' 才能直接访问。
           const live = ctx.sessions?.binding?.(sessionId)?.session
           if (!live) {
-            setStatus({ kind: 'error', text: '当前会话尚未就绪' })
+            setStatus({ kind: 'error', text: t('sess.notReady') })
             return false
           }
           setBusy(true)
@@ -856,10 +1151,10 @@ window.__ModuleLoader__.load({
               return false
             }
             if (!result?.value?.matched) {
-              setStatus({ kind: 'error', text: 'Host 未提供 /sandbox-tune 命令' })
+              setStatus({ kind: 'error', text: t('sess.noCommand') })
               return false
             }
-            setStatus({ kind: 'ok', text: '已提交' })
+            setStatus({ kind: 'ok', text: t('sess.submitted') })
             return true
           } catch (error) {
             setStatus({ kind: 'error', text: String(error?.message ?? error) })
@@ -897,18 +1192,18 @@ window.__ModuleLoader__.load({
             type: 'button',
             className: 'dsc-hbtn',
             onClick: () => setOpen(true),
-            title: '本会话的沙箱调优设置',
+            title: t('sess.buttonTitle'),
           },
-          '沙箱调优',
+          t('sess.button'),
         ),
         h(
           Modal,
           {
             open,
             onClose: close,
-            title: '沙箱调优 · 本会话',
-            closeLabel: '关闭',
-            description: '只影响当前会话。列表字段（预设 / 目录 / 环境变量）会叠加到全局之上，不会替换；标量字段（模式 / 缓存目录）会替换全局值。清除后回到全局。界面显示的是本浏览器最近一次设置的值，重启 DSH 后覆盖会失效 —— 以「查看当前」打印的结果为准。',
+            title: t('sess.modalTitle'),
+            closeLabel: t('sess.close'),
+            description: t('sess.description'),
             className: 'dsc-modal',
             footer: h(
               'div',
@@ -919,7 +1214,7 @@ window.__ModuleLoader__.load({
                 h(
                   'button',
                   { type: 'button', className: 'dsc-btn', disabled: busy, onClick: () => run('/sandbox-tune') },
-                  '查看当前',
+                  t('sess.viewCurrent'),
                 ),
                 h(
                   'button',
@@ -932,7 +1227,7 @@ window.__ModuleLoader__.load({
                       await run('/sandbox-tune reset')
                     },
                   },
-                  '清除覆盖',
+                  t('sess.clearOverrides'),
                 ),
               ),
               status
@@ -950,7 +1245,7 @@ window.__ModuleLoader__.load({
                 h(
                   'div',
                   { className: 'dsc-field-head' },
-                  h('span', { className: 'dsc-field-label' }, field.label),
+                  h('span', { className: 'dsc-field-label' }, t(field.labelKey)),
                   h('code', { className: 'dsc-field-key' }, field.key),
                   // 标出来源：有覆盖是「本会话」，否则是「继承」。
                   // 不标的话，用户看不出当前值到底是自己设的还是全局的。
@@ -960,7 +1255,7 @@ window.__ModuleLoader__.load({
                       className: 'dsc-field-source',
                       'data-override': String(isOverridden(field.key)),
                     },
-                    isOverridden(field.key) ? '本会话' : '继承',
+                    isOverridden(field.key) ? t('sess.override') : t('sess.inherited'),
                   ),
                 ),
                 field.kind === 'enum' || field.kind === 'bool'
@@ -981,7 +1276,7 @@ window.__ModuleLoader__.load({
                               submitField(field, option)
                             },
                           },
-                          field.kind === 'bool' ? (option === 'true' ? '开' : '关') : option,
+                          field.kind === 'bool' ? (option === 'true' ? t('sess.on') : t('sess.off')) : option,
                         ),
                       ),
                     )
@@ -1009,7 +1304,7 @@ window.__ModuleLoader__.load({
                                 className: 'dsc-fold-toggle',
                                 onClick: () => setExpanded((prev) => ({ ...prev, [field.key]: true })),
                               },
-                              `展开 ${list.length} 项`,
+                              t('sess.expand', { count: list.length }),
                             ),
                           )
                         }
@@ -1027,14 +1322,15 @@ window.__ModuleLoader__.load({
                                   className: 'dsc-fold-toggle',
                                   onClick: () => setExpanded((prev) => ({ ...prev, [field.key]: false })),
                                 },
-                                '收起',
+                                t('sess.collapse'),
                               )
                             : null,
                           h(ListEditor, {
                             field,
                             items: list,
                             busy,
-                            placeholder: field.placeholder,
+                            placeholder: field.placeholderKey ? t(field.placeholderKey) : field.placeholder,
+                            t,
                             // 列表编辑器的每次增删都直接提交，不做本地暂存：
                             // 界面显示必须与真实配置一致。
                             onCommit: next => {
@@ -1048,7 +1344,7 @@ window.__ModuleLoader__.load({
                         className: 'dsc-input',
                         type: 'text',
                         disabled: busy,
-                        placeholder: field.placeholder ?? '',
+                        placeholder: field.placeholderKey ? t(field.placeholderKey) : (field.placeholder ?? ''),
                         value: (valueOfField(field.key) ?? '').toString(),
                         onChange: event => setDraft(d => ({ ...d, [field.key]: event.target.value })),
                         onKeyDown: event => {
@@ -1060,11 +1356,11 @@ window.__ModuleLoader__.load({
             h(
               'div',
               { className: 'dsc-modal-note' },
-              h('span', { className: 'dsc-scope-badge' }, '仅全局'),
+              h('span', { className: 'dsc-scope-badge' }, t('sess.globalOnlyBadge')),
               h(
                 'span',
                 null,
-                '命令授权（autoApproveMode / 规则）不支持按会话设置：它放宽的是完全访问权限，必须显式开启。',
+                t('sess.globalOnlyNote'),
               ),
             ),
           ),
@@ -1073,6 +1369,10 @@ window.__ModuleLoader__.load({
     }
 
     function apply(ctx) {
+      // 本地化：注册字典（zh 源语言 / en 基线 / ru），并取活翻译器。
+      ctx.effect(() => ctx.locale.register(NS, DICT), 'dsh-sandbox-tune: dictionaries')
+      const t = ctx.locale.bind(NS)
+
       // 样式只注入一次，卸载时移除。
       ctx.effect(() => {
         const style = document.createElement('style')
@@ -1090,10 +1390,11 @@ window.__ModuleLoader__.load({
             name: 'conversation.session.header.actions',
             id: 'sandbox-tune-session',
             order: 30,
+            locale: NS,
             // 组件本身会收到 sessionId 作为标准 Session prop，
             // 这里不重复注入，避免两处来源不一致。
           },
-          props => h(SessionPanel, { ctx, sessionId: props.sessionId }),
+          props => h(SessionPanel, { ctx, sessionId: props.sessionId, t: props.t }),
         ),
       )
 
@@ -1103,9 +1404,10 @@ window.__ModuleLoader__.load({
             name: 'settings.section',
             id: 'sandbox-tune',
             order: 13,
-            label: '沙箱调优',
+            label: () => t('section.label'),
+            locale: NS,
           },
-          () => h(Section, { ctx }),
+          props => h(Section, { ctx, t: props.t }),
         ),
       )
     }

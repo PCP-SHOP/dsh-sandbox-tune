@@ -1,0 +1,6 @@
+{
+  "meta": {
+    "title": "Sandbox Tune",
+    "description": "Tune the DSH sandbox for dev tools: cache redirection, writable-directory grants, rule-based auto-approval of escalation — fewer repeated approval prompts."
+  }
+}
