@@ -1,5 +1,7 @@
 # dsh-sandbox-tune
 
+[English](README.md) | 中文
+
 **DeepSeek Harness（DSH）的沙箱调优插件** —— 让 `go build` / `go test` /
 `npm install` 这类开发命令在沙箱内正常跑通，不再每次都弹提权审批窗。
 
